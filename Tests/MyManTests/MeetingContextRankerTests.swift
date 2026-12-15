@@ -54,6 +54,15 @@ final class MeetingContextRankerTests: XCTestCase {
         XCTAssertTrue(ids.contains("note-keyword"))
     }
 
+    func testQuestionRequiresTwoMatchingWordsAndHonorsDismissal() throws {
+        var query = request(terms: ["pricing", "Houston"], attendees: [], excluded: ["note-keyword"])
+        query.question = true
+        let queue = try database()
+        XCTAssertEqual(try MeetingContextRanker.cards(for: query, database: queue).map(\.id), ["brain-b1"])
+        query.terms = ["pricing", "absent"]
+        XCTAssertTrue(try MeetingContextRanker.cards(for: query, database: queue).isEmpty)
+    }
+
     func testBrainzNoteBecomesATopicCard() throws {
         let cards = try MeetingContextRanker.cards(for: request(terms: ["pricing", "Houston"]), database: database())
         let brain = cards.first { $0.id == "brain-b1" }

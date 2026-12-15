@@ -22,6 +22,7 @@ import GRDB
     static let windowWords = 350
 
     @Published private(set) var cards: [MeetingContextCard] = []
+    var hints: BrainzQuestionHints?
     @Published private(set) var isRefreshing = false
     @Published private(set) var hiddenForMeeting = false
     @Published var enabled = true
@@ -32,6 +33,8 @@ import GRDB
     private var session: Session?
     private var latestText = ""
     private var wordsAtRefresh = 0
+    private var lastQuestion: Date?
+    private var questionKeys = Set<String>()
     private var lastRefresh: Date?
     private var shown = Set<String>()
     private var dismissed = Set<String>()
@@ -64,6 +67,7 @@ import GRDB
         guard isActive else { return }
         latestText = rows.map(\.text).joined(separator: " ")
         let words = CaptureText.words(latestText).count
+        if hints?.enabled == true, let row = rows.last, refreshForQuestion(row) { return }
         let delta = max(0, words - wordsAtRefresh)
         guard delta >= Self.minimumNewWords else { return }
         let elapsed = lastRefresh.map { now().timeIntervalSince($0) } ?? .infinity
@@ -84,6 +88,30 @@ import GRDB
         }
     }
 
+    /// A short, specific question can be over before the ordinary topic
+    /// threshold. Keep the query local and don't match a remote speaker.
+    private func refreshForQuestion(_ row: LiveMeetingTranscript.Row) -> Bool {
+        guard let session,
+              row.speaker == (session.ownerName.isEmpty ? "You" : "\(session.ownerName) (you)"),
+              row.text.last(where: { !$0.isWhitespace }) == "?",
+              let sentence = row.text.split(whereSeparator: { ".?!".contains($0) }).last else { return false }
+        let words = CaptureText.words(String(sentence))
+        guard (4...35).contains(words.count) else { return false }
+        let key = words.joined(separator: " ")
+        guard questionKeys.insert(key).inserted,
+              lastQuestion.map({ now().timeIntervalSince($0) >= 15 }) ?? true else { return false }
+        let filler: Set<String> = ["what", "where", "when", "which", "would", "could", "should", "does", "have",
+                                   "think", "that", "about", "know", "please", "remind", "again", "there", "anyone",
+                                   "remember", "mean", "hear", "everyone", "guys", "right", "your", "this", "with"]
+        let excluded = Set(session.attendees.map(\.name) + [session.ownerName]).union(filler)
+        let terms = provider.terms(in: String(sentence), exclude: excluded, limit: 6)
+            .filter { !filler.contains($0.lowercased()) }
+        guard Set(terms.map { $0.lowercased() }).count >= 2 else { return false }
+        lastQuestion = now()
+        refresh(seed: false, terms: terms, question: true)
+        return true
+    }
+
     /// Names read off the call window arrive after the seed; a new person
     /// means new history worth a look.
     func updateAttendees(_ attendees: [MeetingContextPerson]) {
@@ -96,12 +124,14 @@ import GRDB
     }
 
     func dismiss(_ card: MeetingContextCard) {
+        hints?.dismiss(card.id)
         dismissed.insert(card.id)
         cards.removeAll { $0.id == card.id }
         Analytics.track("context_card_dismissed", ["kind": card.item.kind, "basis": card.basis.rawValue])
     }
 
     func hideForMeeting() {
+        hints?.clear()
         hiddenForMeeting = true
         cancelWork()
         Analytics.track("context_stream_hidden", ["shown": shown.count])
@@ -119,6 +149,9 @@ import GRDB
         latestText = ""
         wordsAtRefresh = 0
         lastRefresh = nil
+        lastQuestion = nil
+        questionKeys.removeAll()
+        hints?.clear()
         shown = []
         dismissed = []
         cards = []
@@ -137,7 +170,7 @@ import GRDB
 
     /// - Parameter terms: nil derives terms from the latest transcript window;
     ///   an empty list runs the people query only.
-    private func refresh(seed: Bool, terms: [String]?) {
+    private func refresh(seed: Bool, terms: [String]?, question: Bool = false) {
         guard let session, let database, isActive else { return }
         refreshTask?.cancel()
         delayedTask?.cancel()
@@ -154,8 +187,8 @@ import GRDB
         wordsAtRefresh = CaptureText.words(latestText).count
         lastRefresh = now()
         let request = MeetingContextRequest(meetingID: session.meetingID, startedAt: session.startedAt, title: session.title,
-                                            attendees: session.attendees, terms: resolvedTerms, seed: seed,
-                                            excludedIDs: shown.union(dismissed), now: now())
+                                            attendees: question ? [] : session.attendees, terms: resolvedTerms, seed: seed, question: question,
+                                            excludedIDs: question ? dismissed : shown.union(dismissed), now: now())
         let generation = UUID()
         self.generation = generation
         let provider = self.provider
@@ -166,6 +199,12 @@ import GRDB
             }.value
             guard let self, !Task.isCancelled, self.generation == generation else { return }
             self.isRefreshing = false
+            if question {
+                if self.isActive, let card = ranked.first(where: { !self.dismissed.contains($0.id) }) {
+                    self.hints?.show(card)
+                }
+                return
+            }
             let fresh = ranked.filter { !self.shown.contains($0.id) && !self.dismissed.contains($0.id) }
             guard !fresh.isEmpty else { return }
             self.shown.formUnion(fresh.map(\.id))

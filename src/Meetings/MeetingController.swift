@@ -320,6 +320,7 @@ final class MeetingController: ObservableObject {
             checkpointURL: MeetingTranscriptCheckpoint.url(micPath: micWriter?.url.path, systemPath: systemWriter?.url.path), contextMeeting: meeting)
         MeetingTranscriptionStatus.shared.recordingIDs.insert(meeting.id)
         liveTranscript.start(reader: reader, ownerName: meeting.resolvedOwner, candidates: sessionAttendeeNames)
+        liveTranscript.context.hints = BrainzQuestionHints()
         liveTranscript.context.enabled = SettingsStore.shared.meetingContextStream
         liveTranscript.context.start(session: MeetingContextStream.Session(meetingID: meeting.id, startedAt: meeting.startedAt,
                                                                            title: meeting.title, attendees: sessionPeople,
