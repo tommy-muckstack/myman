@@ -175,6 +175,9 @@ final class SettingsStore: ObservableObject {
         didSet { UserDefaults.standard.set(autoRecordMeetings, forKey: "autoRecordMeetings") }
     }
     /// Related past context shown under the Notes tab while recording.
+    @Published var brainzQuestionCards = UserDefaults.standard.bool(forKey: "brainzQuestionCards") {
+        didSet { UserDefaults.standard.set(brainzQuestionCards, forKey: "brainzQuestionCards") }
+    }
     @Published var meetingContextStream: Bool {
         didSet { UserDefaults.standard.set(meetingContextStream, forKey: "meetingContextStream") }
     }
@@ -565,6 +568,11 @@ struct SettingsPanelView: View {
                     .font(MM.Fonts.body).toggleStyle(.switch).controlSize(.small).tint(MM.Colors.accent)
                 Toggle("Show related past context while recording", isOn: $store.meetingContextStream)
                     .font(MM.Fonts.body).toggleStyle(.switch).controlSize(.small).tint(MM.Colors.accent)
+                Toggle("Show question cards above the Brainz avatar", isOn: $store.brainzQuestionCards)
+                    .font(MM.Fonts.body).toggleStyle(.switch).controlSize(.small).tint(MM.Colors.accent)
+                    .disabled(!store.meetingContextStream)
+                Text("Share matching past note titles and short excerpts locally during recording. Visible on screen. Requires the same Brain folder.")
+                    .font(MM.Fonts.metadata).foregroundStyle(MM.Colors.textSecondary)
             }
             Divider().overlay(MM.Colors.border)
             settingSection("Launcher") {

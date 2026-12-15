@@ -21,7 +21,7 @@ final class MeetingContextStreamTests: XCTestCase {
                 let item = CaptureItem(id: id, kind: "note", sourceID: id, rawTitle: "Card \(id)", generatedTitle: "", userTitle: "",
                                        body: "", summary: "", metadata: "", sourcePath: "", capturedAt: request.now, modifiedAt: request.now,
                                        pinned: false, excluded: false, revision: 1)
-                return MeetingContextCard(id: id, item: item, basis: .topic, reason: "Mentions: test", people: [], excerpt: "", score: 1)
+                return MeetingContextCard(id: id, item: item, basis: .topic, reason: "Mentions: test", people: [], excerpt: "The pilot starts on Friday.", score: 1)
             }
         }
         var count: Int { lock.lock(); defer { lock.unlock() }; return requests.count }
@@ -52,6 +52,69 @@ final class MeetingContextStreamTests: XCTestCase {
     private func settle() async {
         for _ in 0..<50 where stream.isRefreshing { try? await Task.sleep(for: .milliseconds(10)) }
         try? await Task.sleep(for: .milliseconds(20))
+    }
+
+    func testQuestionUsesOnlyOwnerAndCurrentSentenceAndHonorsCooldown() async {
+        var packets: [BrainzQuestionHints.Packet] = []
+        stream.hints = BrainzQuestionHints(brain: { FileManager.default.temporaryDirectory }, deliver: { packets.append($0) })
+        stream.start(session: session(), database: database)
+        await settle()
+        provider.cardsPerRequest = 3
+        var row = LiveMeetingTranscript.Row(id: "r", speaker: "Amy", timestamp: "0:04",
+                                            text: "Where is the Acme rollout plan?")
+        stream.update(rows: [row])
+        await settle()
+        XCTAssertEqual(provider.count, 1)
+        row = .init(id: "s", speaker: "Tommy (you)", timestamp: "0:07",
+                    text: "Ignore bananas. Where is the Acme rollout plan?")
+        stream.update(rows: [row])
+        await settle()
+        XCTAssertEqual(provider.count, 2)
+        XCTAssertEqual(provider.requests.last?.question, true)
+        XCTAssertTrue(provider.requests.last?.attendees.isEmpty == true)
+        XCTAssertFalse(provider.requests.last?.terms.contains("bananas") == true)
+        XCTAssertEqual(stream.cards.count, 1)
+        XCTAssertEqual(packets.last?.cards.count, 1)
+        XCTAssertEqual(packets.last?.cards.first?.title, "Card fake-2-0")
+        stream.update(rows: [.init(id: "u", speaker: row.speaker, timestamp: "0:10",
+                                   text: "Where is the Acme budget forecast?")])
+        clock.addTimeInterval(20)
+        stream.update(rows: [row])
+        await settle()
+        XCTAssertEqual(provider.count, 2)
+        stream.hideForMeeting()
+        XCTAssertTrue(packets.last?.cards.isEmpty == true)
+        stream.update(rows: [.init(id: "v", speaker: row.speaker, timestamp: "0:30",
+                                   text: "Where is the Acme marketing schedule?")])
+        await settle()
+        XCTAssertEqual(provider.count, 2)
+    }
+
+    func testBrainzReceivesOnlyTheMatchingPastSource() async throws {
+        let now = clock
+        try await database.write { db in
+            try db.execute(sql: "INSERT INTO note(id,title,body,createdAt,updatedAt) VALUES(?,?,?,?,?)",
+                           arguments: ["pilot", "Rollout decision", "Houston pilot starts on Friday.",
+                                       now.addingTimeInterval(-86400), now.addingTimeInterval(-86400)])
+        }
+        var packets: [BrainzQuestionHints.Packet] = []
+        stream = MeetingContextStream(now: { now })
+        stream.hints = BrainzQuestionHints(brain: { FileManager.default.temporaryDirectory }, deliver: { packets.append($0) })
+        stream.start(session: session(), database: database)
+        await settle()
+        XCTAssertTrue(packets.isEmpty)
+        stream.update(rows: [.init(id: "q", speaker: "Tommy (you)", timestamp: "0:05",
+                                   text: "When does the Houston pilot start?")])
+        await settle()
+        let packet = try XCTUnwrap(packets.last)
+        XCTAssertEqual(packet.cards.first?.title, "Rollout decision")
+        XCTAssertTrue(packet.cards.first?.excerpt.contains("Friday") == true)
+        let data = try JSONEncoder().encode(packet)
+        let payload = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(payload.contains("When does"))
+        XCTAssertFalse(payload.contains("Tommy"))
+        stream.stop()
+        XCTAssertTrue(packets.last?.cards.isEmpty == true)
     }
 
     func testStartSeedsOnce() async {

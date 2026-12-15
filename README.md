@@ -258,6 +258,7 @@ The 1.1.113 installer is published. Private video sharing requires the updated p
 ## Meeting context stream and Brainz notes (1.1.109)
 
 - While a meeting records, the Notes tab shows **From your past**: earlier meetings with the same people, and notes, screenshots and Brainz notes that match what is being discussed. It seeds from the calendar title and attendees, then refreshes as the conversation moves to new topics (at least 40 new words and 30 seconds between refreshes). Three cards show at a time; click one to open it, dismiss any, or hide the stream for the meeting. Turn it off under Settings → General → Meetings.
+- With both preview apps running, enable **Settings → General → Meetings → Show question cards above the Brainz avatar**. Keep related context on and select the same Brain folder in Library. A short question from your microphone ending in a question mark can surface a past note or meeting summary with at least two matching words. Only the title and a short excerpt appear in Brainz. These are visible during screen sharing. No live transcript or audio crosses the local socket. Hide related context to stop cards for the meeting.
 - **Brainz notes** are indexed from the folder the Brainz app has open (Settings → Library → Brainz notes). My Man reads the Markdown files and never changes them. Folders named `finances`, `health`, `family`, `.claude`, `.git` and `node_modules` are skipped by default; edit the list there. Brainz notes appear in search as their own type and open in Brainz.
 
 ## Hosted writing model (1.1.109)

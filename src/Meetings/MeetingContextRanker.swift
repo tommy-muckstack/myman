@@ -18,6 +18,7 @@ struct MeetingContextRequest: Sendable {
     /// True for the first pass at meeting start: broader (semantic) search
     /// and the attendees' history, before anyone has said anything.
     var seed: Bool
+    var question: Bool = false
     /// Cards already on screen or dismissed this meeting.
     var excludedIDs: Set<String> = []
     var now: Date = Date()
@@ -140,7 +141,9 @@ enum MeetingContextRanker {
         }
 
         let properNouns = Set(request.terms.filter { $0.first?.isUppercase == true }.map { $0.lowercased() })
-        let cards = candidates.values.map { candidate -> MeetingContextCard in
+        let cards = candidates.values.filter { candidate in
+            !request.question || Set(candidate.matched.flatMap { CaptureText.words($0) }).count >= 2
+        }.map { candidate -> MeetingContextCard in
             let item = candidate.item
             var topic = candidate.matched.reduce(0.0) { $0 + (properNouns.contains($1.lowercased()) ? 1.5 : 1.0) }
             if candidate.titleMatch { topic += 0.5 }
